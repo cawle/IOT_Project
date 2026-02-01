@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Environment Dashboard</title>
+
+  <!-- ✅ Firebase COMPAT (so firebase.initializeApp works) -->
+  <script src="https://www.gstatic.com/firebasejs/12.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/12.8.0/firebase-database-compat.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+
+    body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
+    .container { max-width: 1400px; margin: 0 auto; }
+    .header { text-align: center; margin-bottom: 30px; color: white; }
+    .header h1 { font-size: 2.5rem; margin-bottom: 10px; }
+    .header p { font-size: 1.1rem; opacity: 0.9; }
+
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 25px;
+      margin-bottom: 30px;
+    }
+
+    .card {
+      background: white;
+      border-radius: 15px;
+      padding: 25px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+      transition: transform 0.3s ease;
+    }
+    .card:hover { transform: translateY(-5px); }
+
+    .card.safe { border-left: 5px solid #4CAF50; }
+    .card.warning { border-left: 5px solid #FF9800; animation: pulse 2s infinite; }
+    .card.danger { border-left: 5px solid #F44336; animation: pulse 1s infinite; }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(244, 67, 54, 0.25); }
+      70% { box-shadow: 0 0 0 10px rgba(244, 67, 54, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(244, 67, 54, 0); }
+    }
+
+    .card h3 { color: #333; margin-bottom: 15px; font-size: 1.3rem; display:flex; align-items:center; gap:10px; }
+    .value { font-size: 3rem; font-weight: bold; color: #2c3e50; }
+    .unit { font-size: 1.5rem; color: #7f8c8d; margin-left: 5px; }
+
+    .status { margin-top: 15px; padding: 8px 15px; border-radius: 20px; font-weight: bold; display: inline-block; }
+    .status.safe { background: #e8f5e9; color: #2e7d32; }
+    .status.warning { background: #fff3e0; color: #ef6c00; }
+    .status.danger { background: #ffebee; color: #c62828; }
+
+    .chart-container {
+      background: white;
+      border-radius: 15px;
+      padding: 25px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+      margin-top: 20px;
+    }
+
+    /* ✅ IMPORTANT: give canvas a real height */
+    .chart-wrap { height: 360px; }
+    canvas { width: 100% !important; height: 100% !important; }
+
+    .info-bar {
+      background: white;
+      border-radius: 15px;
+      padding: 20px;
+      margin-top: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .last-update { color: #666; font-size: 0.9rem; }
+
+    .led-indicator { display:flex; align-items:center; gap:10px; }
+    .led { width: 15px; height: 15px; border-radius: 50%; }
+    .led.on { background: #FF5722; box-shadow: 0 0 10px #FF5722; animation: blink 1s infinite; }
+    .led.off { background: #4CAF50; }
+
+    @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
+
+    @media (max-width: 768px) {
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .value { font-size: 2.5rem; }
+      .chart-wrap { height: 300px; }
+    }
+  </style>
+</head>
+
+<body>
+<div class="container">
+  <div class="header">
+    <h1>🌿 Smart Environment Dashboard</h1>
+    <p>Real-time IoT Monitoring | Temperature • Humidity • Air Quality</p>
+  </div>
+
+  <div class="dashboard-grid">
+    <div class="card" id="tempCard">
+      <h3>🌡️ Temperature</h3>
+      <div><span class="value" id="tempValue">--</span><span class="unit">°C</span></div>
+      <div class="status safe" id="tempStatus">Normal</div>
+    </div>
+
+    <div class="card" id="humidityCard">
+      <h3>💧 Humidity</h3>
+      <div><span class="value" id="humidityValue">--</span><span class="unit">%</span></div>
+      <div class="status safe" id="humidityStatus">Normal</div>
+    </div>
+
+    <div class="card" id="airQualityCard">
+      <h3>🌬️ Air Quality</h3>
+      <div><span class="value" id="airQualityValue">--</span><span class="unit">PPM</span></div>
+      <div class="status safe" id="airQualityStatus">Good</div>
+    </div>
+  </div>
+
+  <div class="chart-container">
+    <h3 style="margin-bottom: 12px;">📈 Live Sensor Data (Last 15 points)</h3>
+    <div class="chart-wrap">
+      <canvas id="sensorChart"></canvas>
+    </div>
+  </div>
+
+  <div class="info-bar">
+    <div class="led-indicator">
+      <div class="led off" id="ledIndicator"></div>
+      <span id="ledText">LED: OFF</span>
+    </div>
+
+    <div class="last-update">
+      Last update: <span id="lastUpdate">--:--:--</span>
+    </div>
+
+    <div class="connection-status">
+      <span id="connectionStatus">🔵 Connecting...</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ✅ Your Firebase config (OK)
+  const firebaseConfig = {
+    apiKey: "AIzaSyBBi1Zl6aQa3FjGctPq61r3gqCAYv5NuG4",
+    authDomain: "smartenvironment-iot.firebaseapp.com",
+    databaseURL: "https://smartenvironment-iot-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "smartenvironment-iot",
+    storageBucket: "smartenvironment-iot.firebasestorage.app",
+    messagingSenderId: "302290784273",
+    appId: "1:302290784273:web:9dcaac8cdfc7059eb7e1b0",
+    measurementId: "G-00QNLBS7XY"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const database = firebase.database();
+
+  // Chart.js
+  const ctx = document.getElementById('sensorChart').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'Temperature (°C)', data: [], borderWidth: 2, tension: 0.35, fill: true },
+        { label: 'Humidity (%)', data: [], borderWidth: 2, tension: 0.35, fill: true },
+        { label: 'Air Quality (PPM)', data: [], borderWidth: 2, tension: 0.35, fill: true }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 400 },
+      scales: { y: { beginAtZero: false } },
+      plugins: { legend: { position: 'top' } }
+    }
+  });
+
+  function nowTimeString() {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  }
+
+  // Card status logic
+  function updateCardColors(temp, humidity, airQuality) {
+    // Temperature
+    const tempCard = document.getElementById('tempCard');
+    const tempStatus = document.getElementById('tempStatus');
+    if (temp > 30) {
+      tempCard.className = 'card danger';
+      tempStatus.textContent = 'HIGH';
+      tempStatus.className = 'status danger';
+    } else if (temp > 25) {
+      tempCard.className = 'card warning';
+      tempStatus.textContent = 'WARM';
+      tempStatus.className = 'status warning';
+    } else {
+      tempCard.className = 'card safe';
+      tempStatus.textContent = 'NORMAL';
+      tempStatus.className = 'status safe';
+    }
+
+    // Humidity
+    const humidityCard = document.getElementById('humidityCard');
+    const humidityStatus = document.getElementById('humidityStatus');
+    if (humidity > 80) {
+      humidityCard.className = 'card danger';
+      humidityStatus.textContent = 'HIGH';
+      humidityStatus.className = 'status danger';
+    } else if (humidity > 60) {
+      humidityCard.className = 'card warning';
+      humidityStatus.textContent = 'HIGH';
+      humidityStatus.className = 'status warning';
+    } else if (humidity < 30) {
+      humidityCard.className = 'card danger';
+      humidityStatus.textContent = 'LOW';
+      humidityStatus.className = 'status danger';
+    } else {
+      humidityCard.className = 'card safe';
+      humidityStatus.textContent = 'NORMAL';
+      humidityStatus.className = 'status safe';
+    }
+
+    // Air Quality
+    const airCard = document.getElementById('airQualityCard');
+    const airStatus = document.getElementById('airQualityStatus');
+
+    if (airQuality > 2000) {
+      airCard.className = 'card danger';
+      airStatus.textContent = 'VERY POOR';
+      airStatus.className = 'status danger';
+    } else if (airQuality > 1500) {
+      airCard.className = 'card warning';
+      airStatus.textContent = 'POOR';
+      airStatus.className = 'status warning';
+    } else {
+      airCard.className = 'card safe';
+      airStatus.textContent = 'GOOD';
+      airStatus.className = 'status safe';
+    }
+  }
+
+  // ✅ Live listener (matches your ESP32 fields)
+  database.ref('sensor/latest').on('value', (snapshot) => {
+    const data = snapshot.val();
+    if (!data) return;
+
+    const temp = Number(data.temperature);
+    const humidity = Number(data.humidity);
+    const airQuality = Number(data.air_quality);
+
+    // Your ESP32 REST writes: led: "ON"/"OFF"
+    const led = (data.led || '').toString().toUpperCase();
+
+    document.getElementById('tempValue').textContent = temp.toFixed(1);
+    document.getElementById('humidityValue').textContent = humidity.toFixed(1);
+    document.getElementById('airQualityValue').textContent = airQuality;
+
+    updateCardColors(temp, humidity, airQuality);
+
+    // LED indicator
+    const ledIndicator = document.getElementById('ledIndicator');
+    const ledText = document.getElementById('ledText');
+    if (led === 'ON') {
+      ledIndicator.className = 'led on';
+      ledText.textContent = 'LED: ON (UNSAFE)';
+    } else {
+      ledIndicator.className = 'led off';
+      ledText.textContent = 'LED: OFF (SAFE)';
+    }
+
+    // last update time (browser time)
+    document.getElementById('lastUpdate').textContent = nowTimeString();
+
+    // Update chart (push latest point)
+    const label = nowTimeString();
+    chart.data.labels.push(label);
+    chart.data.datasets[0].data.push(temp);
+    chart.data.datasets[1].data.push(humidity);
+    chart.data.datasets[2].data.push(airQuality);
+
+    // keep last 15
+    if (chart.data.labels.length > 15) {
+      chart.data.labels.shift();
+      chart.data.datasets.forEach(ds => ds.data.shift());
+    }
+    chart.update();
+  });
+
+  // Connection monitoring
+  database.ref('.info/connected').on('value', (snapshot) => {
+    const el = document.getElementById('connectionStatus');
+    if (snapshot.val() === true) {
+      el.textContent = '🟢 Connected';
+      el.style.color = '#2e7d32';
+    } else {
+      el.textContent = '🔴 Disconnected';
+      el.style.color = '#c62828';
+    }
+  });
+
+  // ✅ Load last history points once on startup
+  // Note: your history keys are ESP32 millis(), not real time, so we just label them as "H1..H15"
+  window.onload = function() {
+    database.ref('sensor/history').limitToLast(15).once('value')
+      .then((snapshot) => {
+        const data = snapshot.val();
+        if (!data) return;
+
+        const entries = Object.entries(data); // [ [key, value], ... ]
+        // Sort by key (millis) ascending
+        entries.sort((a,b) => Number(a[0]) - Number(b[0]));
+
+        const labels = [];
+        const temps = [];
+        const humids = [];
+        const airs = [];
+
+        entries.forEach(([, point], idx) => {
+          labels.push(`H${idx+1}`);
+          temps.push(Number(point.temperature));
+          humids.push(Number(point.humidity));
+          airs.push(Number(point.air_quality));
+        });
+
+        chart.data.labels = labels;
+        chart.data.datasets[0].data = temps;
+        chart.data.datasets[1].data = humids;
+        chart.data.datasets[2].data = airs;
+        chart.update();
+      });
+  };
+</script>
+</body>
+</html>
